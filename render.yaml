@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: barko-api
+    runtime: node
+    rootDir: .
+    buildCommand: npm ci
+    startCommand: npm run start --workspace api
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
