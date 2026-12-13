@@ -1,19 +1,16 @@
-"use client";
+import { cookies } from "next/headers";
+import { verifyAuthToken } from "../../lib/auth-token";
 
-import { useState } from "react";
-
-export default function AccountPage() {
-  const [lookup, setLookup] = useState("");
-  const [result, setResult] = useState(false);
+export default async function AccountPage() {
+  const token = (await cookies()).get("barko-auth")?.value;
+  const user = verifyAuthToken(token);
   return (
     <main className="support-page">
-      <p className="eyebrow">GUEST ORDER LOOKUP</p>
-      <h1>Find your order</h1>
-      <form className="support-form" onSubmit={(event) => { event.preventDefault(); setResult(true); }}>
-        <label>Order reference or secure token<input required value={lookup} onChange={(event) => setLookup(event.target.value)} placeholder="BRK-00000000" /></label>
-        <button className="button primary" type="submit">Look up order</button>
-      </form>
-      {result && <div className="support-confirm"><h2>No matching demo order</h2><p>The lookup service is not connected. A live lookup must use an opaque token and must not reveal whether an order exists.</p></div>}
+      <p className="eyebrow">YOUR ACCOUNT</p>
+      <h1>Welcome, {user?.name || "customer"}.</h1>
+      <p>Signed in as <strong>{user?.email}</strong></p>
+      <p>Your account activity and demo checkouts are recorded for store operations. This demo does not collect payment or delivery details.</p>
+      <form action="/auth/logout" method="post"><button className="button primary" type="submit">Sign out</button></form>
     </main>
   );
 }

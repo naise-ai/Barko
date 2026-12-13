@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import cors from "cors";
@@ -7,12 +7,15 @@ import dotenv from "dotenv";
 import express from "express";
 import helmet from "helmet";
 import mongoose from "mongoose";
-import { Cart, Order, Product } from "./models.js";
+import { createAuthToken, hashPassword, hashPasswordResetOtp, secureStringEqual, verifyAuthToken, verifyPassword } from "./auth.js";
+import { isPasswordResetEmailConfigured, sendPasswordResetEmail } from "./email.js";
+import { Activity, Cart, Order, PasswordReset, Product, User } from "./models.js";
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env");
 if (existsSync(envPath)) dotenv.config({ path: envPath });
 
 const app = express();
+app.locals.sendPasswordResetEmail = sendPasswordResetEmail;
 const defaultWebOrigin = "http://localhost:3000";
 const allowedOrigins = (process.env.WEB_ORIGIN || (process.env.NODE_ENV === "production" ? "" : defaultWebOrigin))
   .split(",")
@@ -27,6 +30,10 @@ app.use(cors({
   exposedHeaders: ["X-Request-Id", "X-Session-Id"]
 }));
 app.use(express.json({ limit: "1mb" }));
+app.use((_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 
 export const products = [
   {
@@ -63,6 +70,13 @@ export const products = [
 
 const memoryCarts = new Map();
 const memoryOrders = [];
+const memoryUsers = new Map();
+const memoryPasswordResets = new Map();
+const memoryActivities = [];
+const PASSWORD_RESET_TTL_MS = 60 * 1000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+const PASSWORD_RESET_MESSAGE = "If an account exists for that email, a reset code has been sent.";
+const INVALID_PASSWORD_RESET_MESSAGE = "The code is invalid or expired. Request a new code and try again.";
 let databaseConnectPromise;
 mongoose.connection.on("disconnected", () => {
   databaseConnectPromise = undefined;
@@ -157,11 +171,7 @@ async function getProductBySlug(slug) {
 }
 
 function sessionIdFor(req, res) {
-  const suppliedId = req.get("X-Session-Id");
-  if (suppliedId && (suppliedId.length > 128 || !/^[a-zA-Z0-9_-]+$/.test(suppliedId))) {
-    throw new ApiError(400, "INVALID_SESSION_ID", "The session ID is invalid.");
-  }
-  const sessionId = suppliedId || randomUUID();
+  const sessionId = req.auth.sub;
   res.setHeader("X-Session-Id", sessionId);
   return sessionId;
 }
@@ -187,6 +197,96 @@ async function cartWithTotals(cart) {
   };
 }
 
+function publicUser(user, role = "customer") {
+  return { userId: user.userId, name: user.name, email: user.email, role, createdAt: user.createdAt };
+}
+
+async function findUserByEmail(email) {
+  if (!(await requireStorage())) return memoryUsers.get(email);
+  return User.findOne({ email }).select("+passwordSalt +passwordHash").lean();
+}
+
+async function findPasswordReset(email) {
+  if (!(await requireStorage())) return memoryPasswordResets.get(email);
+  return PasswordReset.findOne({ email }).lean();
+}
+
+async function savePasswordReset(challenge) {
+  if (!(await requireStorage())) {
+    memoryPasswordResets.set(challenge.email, challenge);
+    return challenge;
+  }
+  return PasswordReset.findOneAndUpdate(
+    { email: challenge.email },
+    { $set: challenge },
+    { upsert: true, new: true, setDefaultsOnInsert: true }
+  ).lean();
+}
+
+async function deletePasswordReset(email, otpHash) {
+  if (!(await requireStorage())) {
+    if (memoryPasswordResets.get(email)?.otpHash === otpHash) memoryPasswordResets.delete(email);
+    return;
+  }
+  await PasswordReset.deleteOne({ email, otpHash });
+}
+
+async function incrementPasswordResetAttempts(email, now) {
+  if (!(await requireStorage())) {
+    const challenge = memoryPasswordResets.get(email);
+    if (challenge && challenge.expiresAt.getTime() > now && challenge.attempts < PASSWORD_RESET_MAX_ATTEMPTS) {
+      challenge.attempts += 1;
+    }
+    return;
+  }
+  await PasswordReset.updateOne(
+    { email, expiresAt: { $gt: new Date(now) }, attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS } },
+    { $inc: { attempts: 1 } }
+  );
+}
+
+async function consumePasswordReset(email, otpHash, now) {
+  if (!(await requireStorage())) {
+    const challenge = memoryPasswordResets.get(email);
+    if (!challenge || challenge.otpHash !== otpHash ||
+        challenge.expiresAt.getTime() <= now || challenge.attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+      return false;
+    }
+    memoryPasswordResets.delete(email);
+    return true;
+  }
+  const consumed = await PasswordReset.findOneAndDelete({
+    email,
+    otpHash,
+    expiresAt: { $gt: new Date(now) },
+    attempts: { $lt: PASSWORD_RESET_MAX_ATTEMPTS }
+  }).lean();
+  return Boolean(consumed);
+}
+
+async function recordActivity(userId, type, details = "") {
+  const activity = {
+    activityId: randomUUID(),
+    userId,
+    type,
+    details: String(details).slice(0, 240),
+    createdAt: new Date()
+  };
+  if (await requireStorage()) await Activity.create(activity);
+  else {
+    memoryActivities.push(activity);
+    if (memoryActivities.length > 10000) memoryActivities.shift();
+  }
+}
+
+function authTokenFromRequest(req) {
+  const bearer = req.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  if (bearer) return bearer;
+  const cookie = req.get("Cookie")?.split(";").map((part) => part.trim())
+    .find((part) => part.startsWith("barko-auth="));
+  return cookie?.slice("barko-auth=".length);
+}
+
 app.use((req, res, next) => {
   const suppliedId = req.get("X-Request-Id");
   req.requestId = suppliedId && suppliedId.length <= 128 ? suppliedId : randomUUID();
@@ -206,37 +306,318 @@ app.get("/api/v1/health", asyncRoute(async (_req, res) => {
   });
 }));
 
+app.post("/api/v1/auth/register", asyncRoute(async (req, res) => {
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (name.length < 2 || name.length > 80) throw new ApiError(422, "INVALID_NAME", "Enter a name between 2 and 80 characters.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    throw new ApiError(422, "INVALID_EMAIL", "Enter a valid email address.");
+  }
+  if (password.length < 12 || password.length > 128) {
+    throw new ApiError(422, "INVALID_PASSWORD", "Use a password between 12 and 128 characters.");
+  }
+  if (process.env.ADMIN_EMAIL && email === process.env.ADMIN_EMAIL.trim().toLowerCase()) {
+    throw new ApiError(409, "EMAIL_UNAVAILABLE", "This email address cannot be registered.");
+  }
+  if (await findUserByEmail(email)) throw new ApiError(409, "EMAIL_IN_USE", "An account with this email already exists.");
+  const passwordData = await hashPassword(password);
+  const user = {
+    userId: randomUUID(),
+    name,
+    email,
+    passwordSalt: passwordData.salt,
+    passwordHash: passwordData.hash,
+    createdAt: new Date()
+  };
+  if (await requireStorage()) {
+    try {
+      await User.create(user);
+    } catch (error) {
+      if (error?.code === 11000) throw new ApiError(409, "EMAIL_IN_USE", "An account with this email already exists.");
+      throw error;
+    }
+  } else {
+    memoryUsers.set(email, user);
+  }
+  const token = createAuthToken(publicUser(user));
+  await recordActivity(user.userId, "account.created");
+  res.status(201).json({ data: { token, user: publicUser(user) } });
+}));
+
+app.post("/api/v1/auth/login", asyncRoute(async (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!email || !password) throw new ApiError(422, "INVALID_CREDENTIALS", "Enter your email and password.");
+
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (adminEmail && adminPassword && email === adminEmail && secureStringEqual(password, adminPassword)) {
+    const user = { userId: "environment-admin", name: "Store admin", email, role: "admin" };
+    const token = createAuthToken(user);
+    await recordActivity(user.userId, "admin.signed_in");
+    res.json({ data: { token, user: publicUser(user, "admin") } });
+    return;
+  }
+
+  const user = await findUserByEmail(email);
+  if (!user || !(await verifyPassword(password, user.passwordSalt, user.passwordHash))) {
+    throw new ApiError(401, "INVALID_CREDENTIALS", "Email or password is incorrect.");
+  }
+  const token = createAuthToken(publicUser(user));
+  await recordActivity(user.userId, "account.signed_in");
+  res.json({ data: { token, user: publicUser(user) } });
+}));
+
+app.post("/api/v1/auth/password-reset/request", asyncRoute(async (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    throw new ApiError(422, "INVALID_EMAIL", "Enter a valid email address.");
+  }
+  if (!isPasswordResetEmailConfigured()) {
+    throw new ApiError(503, "EMAIL_DELIVERY_NOT_CONFIGURED", "Password reset email delivery is not configured.");
+  }
+
+  const responseData = {
+    message: PASSWORD_RESET_MESSAGE,
+    expiresInSeconds: 60,
+    resendAfterSeconds: 60
+  };
+  const user = await findUserByEmail(email);
+  if (!user) {
+    res.status(202).json({ data: responseData });
+    return;
+  }
+
+  const now = Date.now();
+  const existing = await findPasswordReset(email);
+  if (existing && new Date(existing.resendAt).getTime() > now) {
+    res.status(202).json({ data: responseData });
+    return;
+  }
+
+  const otp = randomInt(0, 1_000_000).toString().padStart(6, "0");
+  const otpHash = hashPasswordResetOtp(email, otp);
+  const challenge = {
+    email,
+    otpHash,
+    expiresAt: new Date(now + PASSWORD_RESET_TTL_MS),
+    resendAt: new Date(now + PASSWORD_RESET_TTL_MS),
+    attempts: 0
+  };
+  await savePasswordReset(challenge);
+
+  try {
+    await app.locals.sendPasswordResetEmail({ to: email, otp });
+  } catch (error) {
+    await deletePasswordReset(email, otpHash);
+    const deliveryError = new ApiError(503, "EMAIL_DELIVERY_FAILED", "Password reset email could not be sent.");
+    deliveryError.cause = error;
+    throw deliveryError;
+  }
+
+  res.status(202).json({ data: responseData });
+}));
+
+app.post("/api/v1/auth/password-reset/confirm", asyncRoute(async (req, res) => {
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const otp = typeof req.body?.otp === "string" ? req.body.otp.trim() : "";
+  const password = typeof req.body?.password === "string" ? req.body.password : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    throw new ApiError(422, "INVALID_EMAIL", "Enter a valid email address.");
+  }
+  if (!/^\d{6}$/.test(otp)) throw new ApiError(422, "INVALID_RESET_CODE", INVALID_PASSWORD_RESET_MESSAGE);
+  if (password.length < 12 || password.length > 128) {
+    throw new ApiError(422, "INVALID_PASSWORD", "Use a password between 12 and 128 characters.");
+  }
+
+  const user = await findUserByEmail(email);
+  const challenge = user ? await findPasswordReset(email) : null;
+  const now = Date.now();
+  if (!challenge || new Date(challenge.expiresAt).getTime() <= now ||
+      challenge.attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+    throw new ApiError(400, "INVALID_RESET_CODE", INVALID_PASSWORD_RESET_MESSAGE);
+  }
+
+  const otpHash = hashPasswordResetOtp(email, otp);
+  if (!secureStringEqual(challenge.otpHash, otpHash)) {
+    await incrementPasswordResetAttempts(email, now);
+    throw new ApiError(400, "INVALID_RESET_CODE", INVALID_PASSWORD_RESET_MESSAGE);
+  }
+  if (!(await consumePasswordReset(email, challenge.otpHash, now))) {
+    throw new ApiError(400, "INVALID_RESET_CODE", INVALID_PASSWORD_RESET_MESSAGE);
+  }
+
+  const passwordData = await hashPassword(password);
+  if (await requireStorage()) {
+    const result = await User.updateOne(
+      { email },
+      { $set: { passwordSalt: passwordData.salt, passwordHash: passwordData.hash } }
+    );
+    if (result.matchedCount !== 1) {
+      throw new ApiError(400, "INVALID_RESET_CODE", INVALID_PASSWORD_RESET_MESSAGE);
+    }
+  } else {
+    user.passwordSalt = passwordData.salt;
+    user.passwordHash = passwordData.hash;
+    memoryUsers.set(email, user);
+  }
+  await recordActivity(user.userId, "account.password_reset");
+  res.json({ data: { message: "Password updated. You can now sign in." } });
+}));
+
+app.use("/api/v1", (req, res, next) => {
+  const token = authTokenFromRequest(req);
+  const claims = token ? verifyAuthToken(token) : null;
+  if (!claims) {
+    res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue.", requestId: req.requestId } });
+    return;
+  }
+  if (req.path.startsWith("/admin") && claims.role !== "admin") {
+    res.status(403).json({ error: { code: "ADMIN_REQUIRED", message: "Admin access is required.", requestId: req.requestId } });
+    return;
+  }
+  if (!req.path.startsWith("/admin") && claims.role !== "customer" &&
+      !["/auth/logout", "/activity"].includes(req.path)) {
+    res.status(403).json({ error: { code: "CUSTOMER_REQUIRED", message: "A customer account is required.", requestId: req.requestId } });
+    return;
+  }
+  req.auth = claims;
+  next();
+});
+
+app.get("/api/v1/auth/me", (req, res) => {
+  res.json({ data: { user: { userId: req.auth.sub, name: req.auth.name, email: req.auth.email, role: req.auth.role } } });
+});
+
+app.post("/api/v1/auth/logout", asyncRoute(async (req, res) => {
+  await recordActivity(req.auth.sub, "account.signed_out");
+  res.json({ data: { ok: true } });
+}));
+
+app.post("/api/v1/activity", asyncRoute(async (req, res) => {
+  const route = typeof req.body?.route === "string" ? req.body.route : "";
+  if (!route.startsWith("/") || route.startsWith("//") || route.length > 200) {
+    throw new ApiError(422, "INVALID_ACTIVITY", "The page activity is invalid.");
+  }
+  await recordActivity(req.auth.sub, "page.viewed", route);
+  res.status(201).json({ data: { recorded: true } });
+}));
+
 app.get("/api/v1/products", asyncRoute(async (req, res) => {
   const type = String(req.query.type || "");
+  await recordActivity(req.auth.sub, "catalog.viewed", type);
   res.json({ data: await getProducts(type) });
 }));
 
 app.get("/api/v1/products/:slug", asyncRoute(async (req, res) => {
   const product = await getProductBySlug(req.params.slug);
   if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+  await recordActivity(req.auth.sub, "product.viewed", product.name);
   res.json({ data: product });
 }));
 
-app.post("/api/v1/selector/evaluate", (req, res, next) => {
-  try {
-    const { species = "", weightKg, format } = req.body || {};
-    if (species !== "DOG") throw new ApiError(422, "NO_MATCH", "This demo is available only for dogs.");
-    if (!Number.isFinite(Number(weightKg)) || Number(weightKg) <= 0) {
-      throw new ApiError(422, "INVALID_INPUT", "Enter a valid dog weight.", { weightKg: "A positive weight is required." });
-    }
-    const match = format === "WATER_ADDITIVE" ? products[1] : products[0];
-    res.json({
-      data: {
-        matchedVariantId: match.id,
-        ruleVersion: "demo-v1",
-        eligibilityText: "Demo result only — final eligibility has not been approved.",
-        warnings: ["Synthetic data; do not use for a real purchase decision."]
-      }
-    });
-  } catch (error) {
-    next(error);
+app.get("/api/v1/admin/overview", asyncRoute(async (_req, res) => {
+  const catalog = await getProducts();
+  let orderCount = memoryOrders.length;
+  let cartCount = [...memoryCarts.values()].filter((cart) => cart.lines.length > 0).length;
+  let demoOrderValuePaise = memoryOrders.reduce((total, order) => total + order.totalPaise, 0);
+  let customerCount = memoryUsers.size;
+  let activityCount = memoryActivities.length;
+  if (await requireStorage()) {
+    const [orderTotals, storedCartCount, storedCustomerCount, storedActivityCount] = await Promise.all([
+      Order.aggregate([{ $group: { _id: null, count: { $sum: 1 }, valuePaise: { $sum: "$totalPaise" } } }]),
+      Cart.countDocuments({ "lines.0": { $exists: true } }),
+      User.countDocuments(),
+      Activity.countDocuments()
+    ]);
+    orderCount = orderTotals[0]?.count || 0;
+    demoOrderValuePaise = orderTotals[0]?.valuePaise || 0;
+    cartCount = storedCartCount;
+    customerCount = storedCustomerCount;
+    activityCount = storedActivityCount;
   }
-});
+  res.json({
+    data: {
+      catalogCount: catalog.length,
+      publishedCount: catalog.filter((product) => product.status === "PUBLISHED").length,
+      pendingReviewCount: catalog.filter((product) => !product.approved).length,
+      orderCount,
+      cartCount,
+      customerCount,
+      activityCount,
+      demoOrderValuePaise,
+      storageMode: mongoose.connection.readyState === 1 ? "MongoDB" : "In-memory demo"
+    }
+  });
+}));
+
+app.get("/api/v1/admin/customers", asyncRoute(async (_req, res) => {
+  const customers = (await requireStorage()
+    ? await User.find().select("userId name email createdAt").sort({ createdAt: -1 }).lean()
+    : [...memoryUsers.values()].sort((left, right) => right.createdAt - left.createdAt))
+    .map((user) => publicUser(user));
+  res.json({ data: customers });
+}));
+
+app.get("/api/v1/admin/activity", asyncRoute(async (_req, res) => {
+  const activities = await (await requireStorage()
+    ? Activity.find().sort({ createdAt: -1 }).limit(200).lean()
+    : [...memoryActivities].reverse().slice(0, 200));
+  const userIds = [...new Set(activities.map((item) => item.userId).filter((id) => id !== "environment-admin"))];
+  const users = await (await requireStorage()
+    ? User.find({ userId: { $in: userIds } }).select("userId name email").lean()
+    : [...memoryUsers.values()].filter((user) => userIds.includes(user.userId)));
+  const usersById = new Map(users.map((user) => [user.userId, { name: user.name, email: user.email }]));
+  res.json({
+    data: activities.map((item) => ({
+      activityId: item.activityId,
+      type: item.type,
+      details: item.details,
+      createdAt: item.createdAt,
+      user: usersById.get(item.userId) || (item.userId === "environment-admin" ? { name: "Store admin", email: process.env.ADMIN_EMAIL || "" } : { name: "Unknown account", email: "" })
+    }))
+  });
+}));
+
+app.get("/api/v1/admin/products", asyncRoute(async (_req, res) => {
+  res.json({ data: await getProducts() });
+}));
+
+app.get("/api/v1/admin/orders", asyncRoute(async (_req, res) => {
+  const orders = await (await requireStorage()
+    ? Order.find().sort({ createdAt: -1 }).lean()
+    : [...memoryOrders].reverse());
+  const userIds = [...new Set(orders.map((order) => order.userId).filter(Boolean))];
+  const users = await (await requireStorage()
+    ? User.find({ userId: { $in: userIds } }).select("userId name email").lean()
+    : [...memoryUsers.values()].filter((user) => userIds.includes(user.userId)));
+  const usersById = new Map(users.map((user) => [user.userId, { name: user.name, email: user.email }]));
+  res.json({
+    data: orders.map((order) => {
+      const value = plain(order);
+      return { ...value, customer: usersById.get(value.userId) || { name: "Unknown account", email: "" } };
+    })
+  });
+}));
+
+app.post("/api/v1/selector/evaluate", asyncRoute(async (req, res) => {
+  const { species = "", weightKg, format } = req.body || {};
+  if (species !== "DOG") throw new ApiError(422, "NO_MATCH", "This demo is available only for dogs.");
+  if (!Number.isFinite(Number(weightKg)) || Number(weightKg) <= 0) {
+    throw new ApiError(422, "INVALID_INPUT", "Enter a valid dog weight.", { weightKg: "A positive weight is required." });
+  }
+  const match = format === "WATER_ADDITIVE" ? products[1] : products[0];
+  await recordActivity(req.auth.sub, "selector.evaluated", String(weightKg));
+  res.json({
+    data: {
+      matchedVariantId: match.id,
+      ruleVersion: "demo-v1",
+      eligibilityText: "Demo result only — final eligibility has not been approved.",
+      warnings: ["Synthetic data; do not use for a real purchase decision."]
+    }
+  });
+}));
 
 app.get("/api/v1/cart", asyncRoute(async (req, res) => {
   const cart = await getCart(sessionIdFor(req, res));
@@ -260,6 +641,7 @@ app.post("/api/v1/cart", asyncRoute(async (req, res) => {
   else cart.lines.push({ lineId: randomUUID(), productId, quantity });
   cart.updatedAt = new Date();
   await saveCart(cart);
+  await recordActivity(req.auth.sub, "cart.item_added", `${product.name} × ${quantity}`);
   res.json({ data: await cartWithTotals(cart) });
 }));
 
@@ -275,6 +657,7 @@ app.patch("/api/v1/cart/items/:lineId", asyncRoute(async (req, res) => {
   line.quantity = quantity;
   cart.updatedAt = new Date();
   await saveCart(cart);
+  await recordActivity(req.auth.sub, "cart.item_updated", `${line.productId} × ${quantity}`);
   res.json({ data: await cartWithTotals(cart) });
 }));
 
@@ -284,6 +667,7 @@ app.delete("/api/v1/cart/items/:lineId", asyncRoute(async (req, res) => {
   cart.lines = cart.lines.filter((item) => item.lineId !== req.params.lineId);
   cart.updatedAt = new Date();
   await saveCart(cart);
+  await recordActivity(req.auth.sub, "cart.item_removed", req.params.lineId);
   res.json({ data: await cartWithTotals(cart) });
 }));
 
@@ -301,11 +685,13 @@ app.post("/api/v1/checkout/quote", asyncRoute(async (req, res) => {
 
 app.post("/api/v1/checkout/orders", asyncRoute(async (req, res) => {
   const sessionId = sessionIdFor(req, res);
-  const cart = await cartWithTotals(await getCart(sessionId));
+  const storedCart = await getCart(sessionId);
+  const cart = await cartWithTotals(storedCart);
   if (!cart.lines.length) throw new ApiError(422, "EMPTY_CART", "Add a product before checkout.");
 
   const order = {
     orderId: `BRK-${Date.now().toString(36)}-${randomUUID().slice(0, 8)}`,
+    userId: req.auth.sub,
     status: "DEMO_CREATED",
     lines: cart.lines.map(({ productId, name, quantity, pricePaise }) => ({ productId, name, quantity, pricePaise })),
     subtotalPaise: cart.subtotalPaise,
@@ -316,6 +702,10 @@ app.post("/api/v1/checkout/orders", asyncRoute(async (req, res) => {
   };
   if (await requireStorage()) await Order.create(order);
   else memoryOrders.push(order);
+  await recordActivity(req.auth.sub, "checkout.demo_order_created", order.orderId);
+  storedCart.lines = [];
+  storedCart.updatedAt = new Date();
+  await saveCart(storedCart);
   res.status(201).json({
     data: {
       orderId: order.orderId,
@@ -361,6 +751,13 @@ export async function start() {
   if (process.env.NODE_ENV === "production" && (!process.env.WEB_ORIGIN || allowedOrigins.length === 0)) {
     throw new Error("WEB_ORIGIN must contain at least one deployed storefront origin.");
   }
+  if (process.env.NODE_ENV === "production" && (!process.env.AUTH_SECRET || process.env.AUTH_SECRET.length < 32)) {
+    throw new Error("AUTH_SECRET must contain at least 32 characters in production.");
+  }
+  if (process.env.NODE_ENV === "production" &&
+      (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 12)) {
+    throw new Error("Configure ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters in production.");
+  }
   if (process.env.MONGODB_URI) await requireStorage();
   const port = Number(process.env.PORT || 4000);
   const server = app.listen(port, "0.0.0.0", () => console.log(`Barko API listening on port ${port}`));
@@ -383,3 +780,4 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
 }
 
 export { app };
+export default app;

@@ -1,4 +1,5 @@
 export type Product = {
+  id: string;
   slug: string;
   name: string;
   type: "DENTAL_CHEW" | "WATER_ADDITIVE";
@@ -11,6 +12,7 @@ export type Product = {
 
 export const products: Product[] = [
   {
+    id: "demo-chew",
     slug: "daily-dental-chew",
     name: "Daily Dental Chew",
     type: "DENTAL_CHEW",
@@ -21,6 +23,7 @@ export const products: Product[] = [
     accent: "#f4a57d"
   },
   {
+    id: "demo-additive",
     slug: "daily-water-additive",
     name: "Daily Water Additive",
     type: "WATER_ADDITIVE",

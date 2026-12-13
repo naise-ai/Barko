@@ -21,24 +21,36 @@ API: `http://localhost:4000/api/v1`
 - `apps/api` — Express REST API
 - `apps/api/test` — Node test runner checks
 
-The API uses in-memory demo storage locally when `MONGODB_URI` is omitted. When MongoDB is configured, it persists products, session carts, and demo orders in MongoDB. Production startup requires both `MONGODB_URI` and `WEB_ORIGIN`; the health endpoint reports whether the database is ready.
+The API uses in-memory demo storage locally when `MONGODB_URI` is omitted. When MongoDB is configured, it persists products, customer accounts, activity records, user carts, and demo orders. Production startup requires `MONGODB_URI`, `WEB_ORIGIN`, and `AUTH_SECRET`; the health endpoint reports whether the database is ready.
+
+## Customer and admin sign-in
+
+- The storefront redirects visitors to `/signin` before showing any storefront page or API-backed customer data. Customers can sign in or create an account; passwords are stored as scrypt hashes.
+- Sign-in cookies are HTTP-only, signed, and expire after 12 hours. The API also enforces authentication, so hiding pages alone is not the security boundary.
+- Customer activity records include account creation/sign-in/out, storefront page views, catalog/product views, selector use, cart changes, and demo checkout. Admins can view customer names/emails and recent activity at `/admin`. Activity logging stores route/action metadata, not passwords, payment details, or delivery addresses.
+- Admin credentials are configured on the API service with `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Admin accounts are not self-registered. Sign in at `/signin?next=/admin` and use those credentials.
+- Customer password recovery is available from the sign-in page. The API sends a six-digit, one-minute code through Resend; configure `RESEND_API_KEY` and `PASSWORD_RESET_FROM_EMAIL` on the API service, using a sender address verified with Resend. The reset code can be resent after one minute. These variables are not needed by the web service.
+- Set the same randomly generated `AUTH_SECRET` (at least 32 characters) on the web and API services. Never use the development fallback in production. For sensitive real-customer use, add rate limiting, privacy/retention controls, and a reviewed privacy notice before launch.
+- Local in-memory users, activity, carts, and orders are temporary and reset when the API restarts. Configure MongoDB for persistence; production refuses to start without it.
 
 ## Deploy both services to Vercel
 
 1. Create a MongoDB Atlas database and database user.
 2. Push the repository to GitHub and import it into [Vercel](https://vercel.com/new). Keep the project root at the repository root so Vercel can read [`vercel.json`](./vercel.json).
-3. Configure `MONGODB_URI` on the Vercel `api` service and `WEB_ORIGIN` to the Vercel project origin (for example `https://barko.vercel.app`, without a trailing slash). Keep the Atlas URI in Vercel environment settings, not in source control.
+3. Configure `MONGODB_URI`, `WEB_ORIGIN`, `ADMIN_EMAIL`, a strong `ADMIN_PASSWORD`, `RESEND_API_KEY`, and `PASSWORD_RESET_FROM_EMAIL` on the Vercel `api` service. Set the same generated `AUTH_SECRET` on both services and `API_BASE_URL` on the `web` service to the deployed API service origin. Keep all secrets and the Atlas URI in Vercel environment settings, not in source control.
 4. Deploy and verify `https://<your-project>.vercel.app/api/v1/health` reports `ok: true` and `database: "connected"`.
 
-The root `vercel.json` declares two services. Requests under `/api/` are routed to the Express API, and all other paths go to the Next.js storefront. The storefront currently does not call the API, so no service binding is configured. The API opens its MongoDB connection lazily when invoked by Vercel.
+The root `vercel.json` declares two services. Requests under `/api/` are routed to the Express API, and all other paths go to the Next.js storefront. The storefront uses the API for catalog reads, session carts, and demo checkout records. The API opens its MongoDB connection lazily when invoked by Vercel.
 
 ### Deploy the API to Render instead
 
-If you prefer a separate Render API, create the Render Blueprint from [`render.yaml`](./render.yaml), then set `MONGODB_URI` and the storefront's `WEB_ORIGIN` in the Render service environment. The API seeds the synthetic catalog once; it does not overwrite existing catalog records on subsequent deployments.
+If you prefer a separate Render API, create the Render Blueprint from [`render.yaml`](./render.yaml), then set `MONGODB_URI`, the storefront's `WEB_ORIGIN`, `RESEND_API_KEY`, and `PASSWORD_RESET_FROM_EMAIL` in the API service environment, and set `API_BASE_URL` in the web service to the API's public origin. The API seeds the synthetic catalog once; it does not overwrite existing catalog records on subsequent deployments.
 
 ### Current backend scope
 
-- Products, per-session carts, and demo order snapshots are stored in MongoDB when configured.
-- The cart API accepts an `X-Session-Id` header. If omitted, it creates and returns one; clients should retain and resend it.
-- Checkout creates an order with status `DEMO_CREATED`. No payment is taken, no shipping/address details are stored, and this is not a live commerce system.
-- The current storefront still uses its local demo catalog/cart and does not yet call the API. Connecting the storefront, adding customer authentication/admin workflows, and integrating payment or shipping providers are separate steps.
+- The home/shop/product pages read the API catalog after sign-in. Carts are tied to the authenticated customer account; MongoDB stores them when configured, otherwise the API uses temporary in-memory demo storage.
+- Checkout records a `DEMO_CREATED` order from the API cart and clears that cart. No payment is taken, and the delivery fields in the preview are not submitted or stored.
+- The admin overview reports catalog records, carts with items, demo-order count, demo-order value, and products awaiting approval. These are operational demo records, not website visits, conversion rates, paid orders, or revenue.
+- In-memory counts reset when the API process restarts. Configure MongoDB for persistence.
+- Admin pages and admin API routes require a configured admin login. Customer data is limited to account name/email, activity metadata and demo order association; no delivery address or payment details are collected.
+- Products and prices are synthetic; this is not a live commerce system. Product approval, payment and shipping providers, account recovery, rate limiting, and privacy-reviewed data-retention policies remain launch requirements.

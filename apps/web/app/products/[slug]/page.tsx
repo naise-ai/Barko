@@ -2,26 +2,37 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
-import { products, formatINR } from "../../../lib/products";
+import { useEffect, useState } from "react";
+import { products as demoProducts, formatINR, type Product } from "../../../lib/products";
+import { getProduct } from "../../../lib/store-api";
 
 export default function ProductPage() {
   const params = useParams();
-  const product = products.find((item) => item.slug === params.slug);
-  const [quantity, setQuantity] = useState(1);
-  const [added, setAdded] = useState(false);
+  const slug = typeof params.slug === "string" ? params.slug : "";
+  const demoProduct = demoProducts.find((item) => item.slug === slug);
+  const [product, setProduct] = useState<Product | undefined>(demoProduct);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  if (!product) return <main className="empty-page"><h1>Product unavailable</h1><Link href="/shop">Return to shop</Link></main>;
+  useEffect(() => {
+    let active = true;
+    getProduct(slug).then((result) => {
+      if (active) {
+        setProduct(result);
+        setError("");
+      }
+    }).catch((requestError: unknown) => {
+      if (active) {
+        setProduct(demoProduct);
+        setError(requestError instanceof Error ? requestError.message : "The product API is unavailable.");
+      }
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [slug, demoProduct]);
 
-  function addToCart() {
-    if (!product) return;
-    const existing = JSON.parse(localStorage.getItem("barko-cart") || "[]") as {slug:string;quantity:number}[];
-    const match = existing.find((line) => line.slug === product.slug);
-    if (match) match.quantity = Math.min(10, match.quantity + quantity);
-    else existing.push({ slug: product.slug, quantity });
-    localStorage.setItem("barko-cart", JSON.stringify(existing));
-    setAdded(true);
-  }
+  if (!product) return <main className="empty-page"><h1>{loading ? "Loading product…" : "Product unavailable"}</h1>{error && <p role="alert">{error}</p>}<Link href="/shop">Return to shop</Link></main>;
 
   return (
     <main className="pdp">
@@ -36,16 +47,14 @@ export default function ProductPage() {
         <p className="pdp-description">{product.description}</p>
         <strong className="pdp-price">{formatINR(product.price)}</strong>
         <p className="tax-note">Demo pricing · Taxes and delivery to be confirmed</p>
+        {error && <p className="catalog-error" role="alert">{error} Showing the sample product data.</p>}
         <div className="product-warning"><b>Before purchase</b><span>Check the approved size or dose, and speak to a veterinarian if your dog has symptoms or a history of oral problems.</span></div>
-        <div className="purchase-row">
-          <div className="quantity" aria-label="Quantity">
-            <button type="button" onClick={() => setQuantity(Math.max(1, quantity - 1))} aria-label="Decrease quantity">−</button>
-            <span>{quantity}</span>
-            <button type="button" onClick={() => setQuantity(Math.min(10, quantity + 1))} aria-label="Increase quantity">+</button>
-          </div>
-          <button className="button primary add-button" type="button" onClick={addToCart}>{added ? "Added to cart" : "Add to cart"}</button>
-        </div>
-        {added && <Link className="checkout-link" href="/cart">View cart →</Link>}
+        <form className="purchase-row" action="/cart/add" method="post">
+          <label className="quantity-label">Quantity<input className="quantity-input" type="number" name="quantity" min="1" max="10" defaultValue="1" /></label>
+          <input type="hidden" name="productId" value={product.id} />
+          <button className="button primary add-button" type="submit">Add to cart</button>
+        </form>
+        <Link className="checkout-link" href="/cart">View cart →</Link>
         <div className="pdp-disclaimer">{product.note}</div>
       </div>
       <section className="pdp-details">

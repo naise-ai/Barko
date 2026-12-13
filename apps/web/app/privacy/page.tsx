@@ -1,2 +1,7 @@
 import PolicyPage from "../../components/PolicyPage";
-export default function Page() { return <PolicyPage title="Privacy" items={[["Information collected","Only data needed for an order, support request or agreed account feature should be collected.","Pet health information is not required in the MVP."],["Your choices","Marketing consent must be separate and unchecked by default.","Account export, correction and deletion workflows require legal review."]]}/>; }
+export default function Page() {
+  return <PolicyPage title="Privacy" items={[
+    ["Account data","Sign-up collects your name and email address. Passwords are stored as salted scrypt hashes and are never shown in the admin panel.","Store administrators can view account names/emails, page-view routes, sign-in events, product interest, cart changes and demo checkout records."],
+    ["How activity is used","Activity records support store operations and help verify whether demo checkouts reach the admin panel. We do not collect payment details, delivery addresses or pet-health information in this demo.","MongoDB records remain stored until deleted. A retention, export, correction and deletion workflow has not yet been implemented; do not use this demo with real customer data until those controls are reviewed."]
+  ]} />;
+}

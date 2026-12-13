@@ -1,5 +1,9 @@
+"use client";
+
 import Link from "next/link";
-import { products, formatINR } from "../lib/products";
+import { useEffect, useState } from "react";
+import { products as demoProducts, formatINR, type Product } from "../lib/products";
+import { getProducts } from "../lib/store-api";
 
 function DogIllustration() {
   return (
@@ -20,6 +24,15 @@ function DogIllustration() {
 }
 
 export default function Home() {
+  const [products, setProducts] = useState<Product[]>(demoProducts);
+  const [catalogError, setCatalogError] = useState("");
+
+  useEffect(() => {
+    getProducts().then(setProducts).catch((error: unknown) => {
+      setCatalogError(error instanceof Error ? error.message : "The catalog API is unavailable.");
+    });
+  }, []);
+
   return (
     <main>
       <section className="hero">
@@ -47,6 +60,7 @@ export default function Home() {
           <div><p className="eyebrow">THE DAILY RANGE</p><h2>Two simple ways to care.</h2></div>
           <Link className="text-link" href="/shop">View all <span>→</span></Link>
         </div>
+        {catalogError && <p className="catalog-error" role="status">Showing sample products; the API could not be reached: {catalogError}</p>}
         <div className="product-grid">
           {products.map((product) => (
             <Link className="product-card" href={`/products/${product.slug}`} key={product.slug}>
