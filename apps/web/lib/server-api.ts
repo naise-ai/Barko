@@ -12,6 +12,22 @@ export function getApiOrigin() {
   return origin.replace(/\/$/, "");
 }
 
+export function isSameOriginRequest(request: NextRequest) {
+  const origin = request.headers.get("origin");
+  if (!origin) return true;
+
+  try {
+    const originUrl = new URL(origin);
+    const requestUrl = new URL(request.url);
+    const requestHosts = [request.headers.get("host"), requestUrl.host]
+      .filter((host): host is string => Boolean(host));
+    return originUrl.protocol === requestUrl.protocol &&
+      requestHosts.some((host) => originUrl.host.toLowerCase() === host.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function getSessionId(request: NextRequest) {
   const cookieId = request.cookies.get("barko-session-id")?.value;
   return cookieId && /^[a-zA-Z0-9_-]{1,128}$/.test(cookieId) ? cookieId : randomUUID();

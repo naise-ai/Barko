@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getApiOrigin } from "./server-api";
+import { getApiOrigin, isSameOriginRequest } from "./server-api";
 
 type PasswordResetAction = "request" | "confirm";
 
 export async function forwardPasswordReset(request: NextRequest, action: PasswordResetAction) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: { code: "INVALID_ORIGIN", message: "Cross-site requests are not allowed." } }, { status: 403 });
   }
 

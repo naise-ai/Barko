@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getApiOrigin } from "./server-api";
+import { getApiOrigin, isSameOriginRequest } from "./server-api";
 
 type AuthResponse = {
   data?: {
@@ -18,8 +18,7 @@ function safeDestination(value: FormDataEntryValue | null, role: "customer" | "a
 }
 
 export async function handleAuthForm(request: NextRequest, action: "login" | "register") {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Cross-site sign-in requests are not allowed." }, { status: 403 });
   }
   const form = await request.formData();

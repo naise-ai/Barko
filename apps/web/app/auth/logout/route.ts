@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthToken, getApiOrigin } from "../../../lib/server-api";
+import { getAuthToken, getApiOrigin, isSameOriginRequest } from "../../../lib/server-api";
 
 export async function POST(request: NextRequest) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!isSameOriginRequest(request)) {
     return NextResponse.json({ error: "Cross-site sign-out requests are not allowed." }, { status: 403 });
   }
   let logoutError = false;

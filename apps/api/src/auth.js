@@ -2,7 +2,7 @@ import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } fr
 import { promisify } from "node:util";
 
 const scrypt = promisify(scryptCallback);
-const developmentSecret = randomBytes(32).toString("hex");
+const developmentSecret = "barko-local-auth-secret-change-before-deploy";
 const tokenLifetimeSeconds = 60 * 60 * 12;
 
 function authSecret() {
