@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { getApiOrigin } from "../../lib/api-origin";
 
 type Product = {
   id: string;
@@ -73,7 +74,7 @@ async function getAdminData<T>(origin: string, endpoint: string, authToken: stri
 
 export default async function AdminPage() {
   const authToken = (await cookies()).get("barko-auth")?.value || "";
-  const apiOrigin = (process.env.API_BASE_URL || (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000")).replace(/\/$/, "");
+  let apiOrigin = "";
   let overview: Overview | null = null;
   let products: Product[] = [];
   let orders: Order[] = [];
@@ -81,8 +82,14 @@ export default async function AdminPage() {
   let activities: Activity[] = [];
   let loadError = "";
 
+  try {
+    apiOrigin = getApiOrigin();
+  } catch (error) {
+    loadError = error instanceof Error ? error.message : "The API service is not configured.";
+  }
+
   if (!apiOrigin) {
-    loadError = "Set API_BASE_URL for the web app to connect to the API service.";
+    if (!loadError) loadError = "The API service is not configured for this deployment.";
   } else {
     try {
       [overview, products, orders, customers, activities] = await Promise.all([

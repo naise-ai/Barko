@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getApiOrigin, isSameOriginRequest } from "./server-api";
+import { getApiOrigin } from "./api-origin";
+import { isSameOriginRequest } from "./server-api";
 
 type PasswordResetAction = "request" | "confirm";
 

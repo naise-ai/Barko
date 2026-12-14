@@ -37,10 +37,10 @@ The API uses in-memory demo storage locally when `MONGODB_URI` is omitted. When 
 
 1. Create a MongoDB Atlas database and database user.
 2. Push the repository to GitHub and import it into [Vercel](https://vercel.com/new). Keep the project root at the repository root so Vercel can read [`vercel.json`](./vercel.json).
-3. Configure `MONGODB_URI`, `WEB_ORIGIN`, `ADMIN_EMAIL`, a strong `ADMIN_PASSWORD`, `RESEND_API_KEY`, and `PASSWORD_RESET_FROM_EMAIL` on the Vercel `api` service. Set the same generated `AUTH_SECRET` on both services and `API_BASE_URL` on the `web` service to the deployed API service origin. Keep all secrets and the Atlas URI in Vercel environment settings, not in source control.
+3. Configure `MONGODB_URI`, `WEB_ORIGIN`, `ADMIN_EMAIL`, a strong `ADMIN_PASSWORD`, `RESEND_API_KEY`, and `PASSWORD_RESET_FROM_EMAIL` on the Vercel `api` service. Set the same generated `AUTH_SECRET` on both services. The `web` service receives its API URL automatically through the service binding in `vercel.json`; keep all secrets and the Atlas URI in Vercel environment settings, not in source control.
 4. Deploy and verify `https://<your-project>.vercel.app/api/v1/health` reports `ok: true` and `database: "connected"`.
 
-The root `vercel.json` declares two services. Requests under `/api/` are routed to the Express API, and all other paths go to the Next.js storefront. The storefront uses the API for catalog reads, session carts, and demo checkout records. The API opens its MongoDB connection lazily when invoked by Vercel.
+The root `vercel.json` declares two services. Requests under `/api/` are routed to the Express API, and all other paths go to the Next.js storefront. Server-side storefront requests use a deployment-aware service binding to reach the API. The storefront uses the API for catalog reads, session carts, and demo checkout records. The API opens its MongoDB connection lazily when invoked by Vercel.
 
 ### Deploy the API to Render instead
 

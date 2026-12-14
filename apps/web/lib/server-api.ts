@@ -1,16 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { getApiOrigin } from "./api-origin";
 
 type ApiResult<T> = {
   data?: T;
   error?: { message?: string };
 };
-
-export function getApiOrigin() {
-  const origin = process.env.API_BASE_URL || (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000");
-  if (!origin) throw new Error("Set API_BASE_URL to connect the web app to the API service.");
-  return origin.replace(/\/$/, "");
-}
 
 export function isSameOriginRequest(request: NextRequest) {
   const origin = request.headers.get("origin");

@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifyAuthToken } from "./lib/auth-token";
+import { normalizeApiOrigin } from "./lib/api-origin";
 
-function apiOrigin() {
+function apiOrigin(request: NextRequest) {
   const origin = process.env.API_BASE_URL ||
-    (process.env.NODE_ENV === "production" ? "" : "http://127.0.0.1:4000");
-  return origin.replace(/\/$/, "");
+    (process.env.NODE_ENV === "production" ? request.nextUrl.origin : "http://127.0.0.1:4000");
+  return normalizeApiOrigin(origin);
 }
 
 export async function proxy(request: NextRequest) {
@@ -36,9 +37,8 @@ export async function proxy(request: NextRequest) {
   const isDocumentRequest = !isPrefetch && (request.headers.get("rsc") === "1" ||
     request.headers.get("accept")?.includes("text/html"));
   if (isDocumentRequest) {
-    const origin = apiOrigin();
-    if (!origin) return new NextResponse("Activity tracking is not configured.", { status: 503 });
     try {
+      const origin = apiOrigin(request);
       const tracked = await fetch(`${origin}/api/v1/activity`, {
         method: "POST",
         headers: {

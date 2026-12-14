@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthToken, getApiOrigin, isSameOriginRequest } from "../../../lib/server-api";
+import { getApiOrigin } from "../../../lib/api-origin";
+import { getAuthToken, isSameOriginRequest } from "../../../lib/server-api";
 
 export async function POST(request: NextRequest) {
   if (!isSameOriginRequest(request)) {
