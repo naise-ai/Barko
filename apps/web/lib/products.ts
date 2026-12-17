@@ -8,6 +8,7 @@ export type Product = {
   description: string;
   note: string;
   accent: string;
+  image?: string;
 };
 
 export const products: Product[] = [

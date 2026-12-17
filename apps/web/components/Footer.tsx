@@ -9,9 +9,11 @@ export default function Footer() {
           <p>Thoughtful daily care for dogs.</p>
         </div>
         <div className="footer-links">
-          <div><strong>Explore</strong><Link href="/shop">Shop</Link><Link href="/guide">Dental guide</Link></div>
-          <div><strong>Help</strong><Link href="/support">Contact</Link><Link href="/shipping">Shipping</Link><Link href="/returns">Returns</Link></div>
-          <div><strong>Legal</strong><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link></div>
+          <div><strong>Company</strong><Link href="/about">About us</Link><Link href="/partners">Clients & partners</Link><Link href="/careers">Careers</Link></div>
+          <div><strong>Explore</strong><Link href="/services">Services & products</Link><Link href="/shop">Shop</Link><Link href="/guide">Dental guide</Link></div>
+          <div><strong>Community</strong><Link href="/blog">Blog & insights</Link><Link href="/testimonials">Testimonials</Link><Link href="/faqs">FAQs</Link></div>
+          <div><strong>Help</strong><Link href="/contact">Contact us</Link><Link href="/shipping">Shipping</Link><Link href="/returns">Returns</Link></div>
+          <div><strong>Legal</strong><Link href="/privacy">Privacy policy</Link><Link href="/terms">Terms of service</Link></div>
         </div>
       </div>
       <div className="footer-bottom">

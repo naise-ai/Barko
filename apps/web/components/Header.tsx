@@ -9,20 +9,32 @@ export default function Header() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [cartCount, setCartCount] = useState(0);
-  const [cartError, setCartError] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
 
   useEffect(() => {
     if (["/signin", "/signup", "/forgot-password"].includes(pathname) || pathname.startsWith("/admin")) return;
-    function syncCart() {
-      getCart().then((cart) => {
+    let active = true;
+    async function syncCart() {
+      try {
+        const response = await fetch("/auth/session", { cache: "no-store" });
+        if (!response.ok || !(await response.json()).authenticated) throw new Error("Not signed in");
+        const cart = await getCart();
+        if (!active) return;
+        setSignedIn(true);
         setCartCount(cart.lines.reduce((total, line) => total + line.quantity, 0));
-        setCartError(false);
-      }).catch(() => setCartError(true));
+      } catch {
+        if (!active) return;
+        setSignedIn(false);
+        setCartCount(0);
+      }
     }
 
     syncCart();
     window.addEventListener("barko-cart-updated", syncCart);
-    return () => window.removeEventListener("barko-cart-updated", syncCart);
+    return () => {
+      active = false;
+      window.removeEventListener("barko-cart-updated", syncCart);
+    };
   }, [pathname]);
 
   if (pathname.startsWith("/admin")) return null;
@@ -39,12 +51,18 @@ export default function Header() {
           <span />
         </button>
         <nav className={open ? "nav open" : "nav"} aria-label="Main navigation">
-          <Link href="/shop" onClick={() => setOpen(false)}>Shop</Link>
-          <Link href="/guide" onClick={() => setOpen(false)}>Dental guide</Link>
-          <Link href="/support" onClick={() => setOpen(false)}>Support</Link>
-          <Link href="/account" onClick={() => setOpen(false)}>Account</Link>
-          <Link href="/cart" className="cart-link" onClick={() => setOpen(false)}>Cart <span aria-label={cartError ? "Cart unavailable" : `${cartCount} items`}>{cartError ? "!" : cartCount}</span></Link>
-          <form action="/auth/logout" method="post"><button className="signout-button" type="submit">Sign out</button></form>
+          <Link href="/services" onClick={() => setOpen(false)}>Services</Link>
+          <Link href="/about" onClick={() => setOpen(false)}>About</Link>
+          <Link href="/blog" onClick={() => setOpen(false)}>Insights</Link>
+          <Link href="/faqs" onClick={() => setOpen(false)}>FAQs</Link>
+          <Link href="/support" onClick={() => setOpen(false)}>Contact</Link>
+          {signedIn ? (
+            <>
+              <Link href="/account" onClick={() => setOpen(false)}>Account</Link>
+              <Link href="/cart" className="cart-link" onClick={() => setOpen(false)}>Cart <span aria-label={`${cartCount} items`}>{cartCount}</span></Link>
+              <form action="/auth/logout" method="post"><button className="signout-button" type="submit">Sign out</button></form>
+            </>
+          ) : <Link href="/signin" onClick={() => setOpen(false)}>Sign in</Link>}
         </nav>
       </>}
     </header>

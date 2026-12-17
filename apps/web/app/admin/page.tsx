@@ -1,15 +1,8 @@
 import { cookies } from "next/headers";
 import { getApiOrigin } from "../../lib/api-origin";
-
-type Product = {
-  id: string;
-  name: string;
-  status: string;
-  approved: boolean;
-  packSize: string;
-  pricePaise: number;
-  productType: string;
-};
+import AdminContentManager, { type AdminContentEntry } from "../../components/AdminContentManager";
+import AdminProductManager, { type AdminProduct } from "../../components/AdminProductManager";
+import SubmissionInbox, { type AdminSubmission } from "../../components/SubmissionInbox";
 
 type Order = {
   orderId: string;
@@ -76,10 +69,12 @@ export default async function AdminPage() {
   const authToken = (await cookies()).get("barko-auth")?.value || "";
   let apiOrigin = "";
   let overview: Overview | null = null;
-  let products: Product[] = [];
+  let products: AdminProduct[] = [];
   let orders: Order[] = [];
   let customers: Customer[] = [];
   let activities: Activity[] = [];
+  let contentEntries: AdminContentEntry[] = [];
+  let submissions: AdminSubmission[] = [];
   let loadError = "";
 
   try {
@@ -92,12 +87,14 @@ export default async function AdminPage() {
     if (!loadError) loadError = "The API service is not configured for this deployment.";
   } else {
     try {
-      [overview, products, orders, customers, activities] = await Promise.all([
+      [overview, products, orders, customers, activities, contentEntries, submissions] = await Promise.all([
         getAdminData<Overview>(apiOrigin, "/api/v1/admin/overview", authToken),
-        getAdminData<Product[]>(apiOrigin, "/api/v1/admin/products", authToken),
+        getAdminData<AdminProduct[]>(apiOrigin, "/api/v1/admin/products", authToken),
         getAdminData<Order[]>(apiOrigin, "/api/v1/admin/orders", authToken),
         getAdminData<Customer[]>(apiOrigin, "/api/v1/admin/customers", authToken),
-        getAdminData<Activity[]>(apiOrigin, "/api/v1/admin/activity", authToken)
+        getAdminData<Activity[]>(apiOrigin, "/api/v1/admin/activity", authToken),
+        getAdminData<AdminContentEntry[]>(apiOrigin, "/api/v1/admin/content", authToken),
+        getAdminData<AdminSubmission[]>(apiOrigin, "/api/v1/admin/submissions", authToken)
       ]);
     } catch (error) {
       loadError = error instanceof Error ? error.message : "Admin data could not be loaded.";
@@ -110,6 +107,8 @@ export default async function AdminPage() {
     { label: "Products", section: "products" },
     { label: "Customers", section: "customers" },
     { label: "Activity", section: "activity" },
+    { label: "Website content", section: "content" },
+    { label: "Enquiries", section: "submissions" },
     { label: "Settings", section: "settings" }
   ];
 
@@ -182,13 +181,10 @@ export default async function AdminPage() {
 
         <section id="products" className="admin-panel admin-wide admin-section">
             <div className="admin-panel-heading"><div><p>Catalog</p><h2>All products</h2></div><span className="admin-muted">{products.length} concepts</span></div>
-            <p className="admin-notice">Product creation is disabled in this demo. A reviewed catalog workflow is required before products can be changed.</p>
-            <div className="admin-table">
-              <div className="admin-table-row admin-table-head"><span>Product</span><span>Type</span><span>Status</span><span>Price</span></div>
-              {products.map((product) => (
-                <div className="admin-table-row" key={product.id}><span className="admin-product"><i className={product.productType === "DENTAL_CHEW" ? "chew" : "additive"} /><b>{product.name}</b></span><span>{product.productType.replace("_", " ")}</span><span><em className={product.approved ? "approved" : "review"}>{product.approved ? "Approved" : "Safety review"}</em></span><strong>{formatINR(product.pricePaise)}</strong></div>
-              ))}
-            </div>
+            <p className="admin-notice">Catalog records are synthetic concepts. Changes update the demo catalog immediately, but do not approve products for real sale or replace product safety review.</p>
+            {loadError
+              ? <div className="admin-empty">Catalog could not be loaded.</div>
+              : <AdminProductManager initialProducts={products} />}
         </section>
 
         <section id="orders" className="admin-panel admin-wide admin-section">
@@ -219,6 +215,19 @@ export default async function AdminPage() {
               {activities.map((activity) => <div className="admin-table-row" key={activity.activityId}><span><b>{activity.user.name}</b><small>{activity.user.email}</small></span><span>{activity.type.replace(/\./g, " ")}</span><span>{activity.details || "—"}</span><span>{formatDate(activity.createdAt)}</span></div>)}
             </div>
           )}
+        </section>
+
+        <section id="content" className="admin-panel admin-wide admin-section">
+          <div className="admin-panel-heading"><div><p>Website CMS</p><h2>Manage published pages</h2></div><span className="admin-muted">{contentEntries.length} entries</span></div>
+          <p className="admin-notice">Only authenticated admins can edit this content. Published updates appear on the website immediately. Text is displayed as plain text; media must use a site path or HTTPS URL.</p>
+          {loadError
+            ? <div className="admin-empty">Website content could not be loaded.</div>
+            : <AdminContentManager initialEntries={contentEntries} />}
+        </section>
+
+        <section id="submissions" className="admin-panel admin-wide admin-section">
+          <div className="admin-panel-heading"><div><p>Inbox</p><h2>Contact enquiries & applications</h2></div><span className="admin-muted">{submissions.length} submissions</span></div>
+          {loadError ? <div className="admin-empty">Submissions could not be loaded.</div> : <SubmissionInbox initialSubmissions={submissions} />}
         </section>
 
         <section id="settings" className="admin-panel admin-wide admin-section"><div className="admin-panel-heading"><div><p>Workspace</p><h2>Settings</h2></div></div><div className="admin-empty-state"><span>✓</span><h3>Access controlled</h3><p>Customer sign-in is required for the storefront. Admin pages and admin API routes require configured admin credentials.</p></div></section>

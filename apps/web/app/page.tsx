@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { products as demoProducts, formatINR, type Product } from "../lib/products";
-import { getProducts } from "../lib/store-api";
+import { getProducts, getSiteContent, type SiteContentEntry } from "../lib/store-api";
 
 function DogIllustration() {
   return (
@@ -26,10 +26,15 @@ function DogIllustration() {
 export default function Home() {
   const [products, setProducts] = useState<Product[]>(demoProducts);
   const [catalogError, setCatalogError] = useState("");
+  const [homeContent, setHomeContent] = useState<SiteContentEntry | null>(null);
+  const [contentError, setContentError] = useState("");
 
   useEffect(() => {
     getProducts().then(setProducts).catch((error: unknown) => {
       setCatalogError(error instanceof Error ? error.message : "The catalog API is unavailable.");
+    });
+    getSiteContent("home").then((entries) => setHomeContent(entries[0] || null)).catch((error: unknown) => {
+      setContentError(error instanceof Error ? error.message : "The home page content could not be loaded.");
     });
   }, []);
 
@@ -38,8 +43,9 @@ export default function Home() {
       <section className="hero">
         <div className="hero-copy">
           <p className="eyebrow">DAILY CARE FOR DOGS</p>
-          <h1>A fresher routine.<br /><em>A happier best friend.</em></h1>
-          <p className="hero-lede">Simple, considered dental care that helps you build a calm routine — without making big promises.</p>
+          <h1>{homeContent?.pageHeading || homeContent?.summary || <>A fresher routine.<br /><em>A happier best friend.</em></>}</h1>
+          <p className="hero-lede">{homeContent?.summary || "Simple, considered dental care that helps you build a calm routine — without making big promises."}</p>
+          {homeContent?.body && <p className="hero-detail">{homeContent.body}</p>}
           <div className="hero-actions">
             <Link className="button primary" href="/shop">Explore dental care</Link>
             <Link className="text-link" href="/guide">How to choose <span>→</span></Link>
@@ -48,6 +54,7 @@ export default function Home() {
         </div>
         <DogIllustration />
       </section>
+      {contentError && <p className="catalog-error" role="status">Showing the default introduction because page content could not be loaded: {contentError}</p>}
 
       <section className="promise-strip" aria-label="Product principles">
         <div><span>01</span><strong>Label-first</strong><p>Clear ingredients and directions</p></div>
@@ -65,7 +72,7 @@ export default function Home() {
           {products.map((product) => (
             <Link className="product-card" href={`/products/${product.slug}`} key={product.slug}>
               <div className="product-art" style={{ background: product.accent }}>
-                {product.type === "DENTAL_CHEW" ? <div className="pack chew-pack"><span>DAILY</span><b>DENTAL<br />CHEW</b><i /></div> : <div className="pack bottle"><span>DAILY</span><b>WATER<br />CARE</b><i /></div>}
+                {product.image ? <img className="product-custom-image" src={product.image} alt={product.name} loading="lazy" /> : product.type === "DENTAL_CHEW" ? <div className="pack chew-pack"><span>DAILY</span><b>DENTAL<br />CHEW</b><i /></div> : <div className="pack bottle"><span>DAILY</span><b>WATER<br />CARE</b><i /></div>}
               </div>
               <div className="product-card-info">
                 <div><p>{product.type === "DENTAL_CHEW" ? "Daily chew" : "Water additive"}</p><h3>{product.name}</h3></div>
@@ -91,6 +98,11 @@ export default function Home() {
         <h2>Noticing bleeding gums, bad breath or pain?</h2>
         <p>A dental care product is not a substitute for professional assessment. If you notice persistent symptoms, speak with your veterinarian.</p>
         <Link className="text-link" href="/support">Find support <span>→</span></Link>
+      </section>
+      <section className="cms-home-note">
+        <p className="eyebrow">OUR VISION</p>
+        <p>Clear information, realistic expectations and dog-first care guide what we build.</p>
+        <Link className="text-link" href="/about">Get to know Barko <span>→</span></Link>
       </section>
     </main>
   );

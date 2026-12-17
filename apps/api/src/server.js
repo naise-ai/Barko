@@ -9,7 +9,8 @@ import helmet from "helmet";
 import mongoose from "mongoose";
 import { createAuthToken, hashPassword, hashPasswordResetOtp, secureStringEqual, verifyAuthToken, verifyPassword } from "./auth.js";
 import { isPasswordResetEmailConfigured, sendPasswordResetEmail } from "./email.js";
-import { Activity, Cart, Order, PasswordReset, Product, User } from "./models.js";
+import { Activity, Cart, Order, PasswordReset, Product, SiteContent, SiteSubmission, User } from "./models.js";
+import { contentPages, defaultSiteContent } from "./site-content.js";
 
 const envPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../../.env");
 if (existsSync(envPath)) dotenv.config({ path: envPath });
@@ -47,7 +48,7 @@ export const products = [
     pricePaise: 49900,
     currency: "INR",
     packSize: "10 pieces",
-    image: "/products/chew.svg",
+    image: "",
     approved: false,
     disclaimer: "SYNTHETIC DEMO — unapproved product concept"
   },
@@ -62,7 +63,7 @@ export const products = [
     pricePaise: 69900,
     currency: "INR",
     packSize: "250 mL",
-    image: "/products/additive.svg",
+    image: "",
     approved: false,
     disclaimer: "SYNTHETIC DEMO — unapproved product concept"
   }
@@ -73,6 +74,12 @@ const memoryOrders = [];
 const memoryUsers = new Map();
 const memoryPasswordResets = new Map();
 const memoryActivities = [];
+const memorySiteContent = defaultSiteContent.map((item) => ({
+  ...item,
+  createdAt: new Date(),
+  updatedAt: new Date()
+}));
+const memorySiteSubmissions = [];
 const PASSWORD_RESET_TTL_MS = 60 * 1000;
 const PASSWORD_RESET_MAX_ATTEMPTS = 5;
 const PASSWORD_RESET_MESSAGE = "If an account exists for that email, a reset code has been sent.";
@@ -177,7 +184,7 @@ function sessionIdFor(req, res) {
 }
 
 async function cartWithTotals(cart) {
-  const catalog = await getProducts();
+  const catalog = (await getProducts()).filter((product) => product.status === "PUBLISHED");
   let subtotalPaise = 0;
   const lines = cart.lines.map((line) => {
     const product = catalog.find((item) => item.id === line.productId);
@@ -287,6 +294,152 @@ function authTokenFromRequest(req) {
   return cookie?.slice("barko-auth=".length);
 }
 
+function validMediaUrl(value) {
+  if (!value) return true;
+  if (value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\") && !value.includes("\\")) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function validHttpsUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+function validateContentEntry(input) {
+  const page = typeof input?.page === "string" ? input.page : "";
+  const pageHeading = typeof input?.pageHeading === "string" ? input.pageHeading.trim() : "";
+  const title = typeof input?.title === "string" ? input.title.trim() : "";
+  const summary = typeof input?.summary === "string" ? input.summary.trim() : "";
+  const body = typeof input?.body === "string" ? input.body.trim() : "";
+  const imageUrl = typeof input?.imageUrl === "string" ? input.imageUrl.trim() : "";
+  const status = input?.status === "published" ? "published" : input?.status === "draft" ? "draft" : "";
+  const requestedSlug = typeof input?.slug === "string" ? input.slug.trim().toLowerCase() : "";
+  const slug = requestedSlug || title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  if (!contentPages.includes(page)) throw new ApiError(422, "INVALID_CONTENT", "Choose a valid website page.");
+  if (title.length < 3 || title.length > 120) throw new ApiError(422, "INVALID_CONTENT", "Titles must be between 3 and 120 characters.");
+  if (pageHeading.length > 120) throw new ApiError(422, "INVALID_CONTENT", "Page headings cannot be longer than 120 characters.");
+  if (summary.length < 1 || summary.length > 300) throw new ApiError(422, "INVALID_CONTENT", "Summaries must be between 1 and 300 characters.");
+  if (body.length < 1 || body.length > 5000) throw new ApiError(422, "INVALID_CONTENT", "Content must be between 1 and 5,000 characters.");
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length > 120) {
+    throw new ApiError(422, "INVALID_CONTENT", "Use a URL-friendly slug with letters, numbers and hyphens.");
+  }
+  if (imageUrl.length > 500 || !validMediaUrl(imageUrl)) {
+    throw new ApiError(422, "INVALID_CONTENT", "Media must be a site-relative path or a secure HTTPS URL.");
+  }
+  if (!status) throw new ApiError(422, "INVALID_CONTENT", "Choose whether this content is a draft or published.");
+  return { page, pageHeading, slug, title, summary, body, imageUrl, status };
+}
+
+function validateProductEntry(input, id = input?.id || randomUUID()) {
+  const slug = typeof input?.slug === "string" ? input.slug.trim().toLowerCase() : "";
+  const name = typeof input?.name === "string" ? input.name.trim() : "";
+  const species = typeof input?.species === "string" ? input.species : "";
+  const productType = typeof input?.productType === "string" ? input.productType : "";
+  const status = typeof input?.status === "string" ? input.status : "";
+  const shortDescription = typeof input?.shortDescription === "string" ? input.shortDescription.trim() : "";
+  const pricePaise = Number(input?.pricePaise);
+  const packSize = typeof input?.packSize === "string" ? input.packSize.trim() : "";
+  const image = typeof input?.image === "string" ? input.image.trim() : "";
+  const approved = input?.approved;
+  const disclaimer = typeof input?.disclaimer === "string" ? input.disclaimer.trim() : "";
+  if (!/^[a-z0-9][a-z0-9-]{1,79}$/.test(id) || slug.length > 120 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    throw new ApiError(422, "INVALID_PRODUCT", "Product IDs and slugs must use URL-safe letters, numbers and hyphens.");
+  }
+  if (name.length < 2 || name.length > 100 || species !== "DOG" ||
+      !["DENTAL_CHEW", "WATER_ADDITIVE"].includes(productType) ||
+      !["PUBLISHED", "DRAFT"].includes(status)) {
+    throw new ApiError(422, "INVALID_PRODUCT", "Enter a valid product name, type, species and publishing status.");
+  }
+  if (!Number.isSafeInteger(pricePaise) || pricePaise < 0 || pricePaise > 1000000000) {
+    throw new ApiError(422, "INVALID_PRODUCT", "Price must be a non-negative INR amount within the supported range.");
+  }
+  if (shortDescription.length < 1 || shortDescription.length > 500 ||
+      packSize.length < 1 || packSize.length > 50 ||
+      disclaimer.length < 1 || disclaimer.length > 300) {
+    throw new ApiError(422, "INVALID_PRODUCT", "Description, pack size or disclaimer is invalid.");
+  }
+  if (image.length > 500 || !validMediaUrl(image)) {
+    throw new ApiError(422, "INVALID_PRODUCT", "Product imagery must use a site-relative path or a secure HTTPS URL.");
+  }
+  if (typeof approved !== "boolean") throw new ApiError(422, "INVALID_PRODUCT", "Product review status must be selected.");
+  return {
+    id,
+    slug,
+    name,
+    species,
+    productType,
+    status,
+    shortDescription,
+    pricePaise,
+    currency: "INR",
+    packSize,
+    image,
+    approved,
+    disclaimer
+  };
+}
+
+async function getSiteContent(page, includeDrafts = false) {
+  const query = { page, ...(includeDrafts ? {} : { status: "published" }) };
+  if (await requireStorage()) return (await SiteContent.find(query).sort({ updatedAt: -1 }).lean()).map(plain);
+  return memorySiteContent
+    .filter((entry) => entry.page === page && (includeDrafts || entry.status === "published"))
+    .sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
+}
+
+async function getAllSiteContent() {
+  if (await requireStorage()) return (await SiteContent.find().sort({ updatedAt: -1 }).lean()).map(plain);
+  return [...memorySiteContent].sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime());
+}
+
+async function getSiteContentById(id) {
+  if (await requireStorage()) return plain(await SiteContent.findOne({ id }).lean());
+  return memorySiteContent.find((entry) => entry.id === id);
+}
+
+async function saveSiteContent(entry) {
+  if (await requireStorage()) {
+    const saved = await SiteContent.findOneAndUpdate(
+      { id: entry.id },
+      { $set: entry },
+      { upsert: true, new: true, runValidators: true }
+    ).lean();
+    return plain(saved);
+  }
+  const index = memorySiteContent.findIndex((item) => item.id === entry.id);
+  if (index === -1) memorySiteContent.push(entry);
+  else memorySiteContent[index] = entry;
+  return entry;
+}
+
+async function removeSiteContent(id) {
+  if (await requireStorage()) {
+    const result = await SiteContent.deleteOne({ id });
+    return result.deletedCount > 0;
+  }
+  const index = memorySiteContent.findIndex((entry) => entry.id === id);
+  if (index < 0) return false;
+  memorySiteContent.splice(index, 1);
+  return true;
+}
+
+async function storeSubmission(submission) {
+  if (await requireStorage()) await SiteSubmission.create(submission);
+  else {
+    memorySiteSubmissions.unshift(submission);
+    if (memorySiteSubmissions.length > 1000) memorySiteSubmissions.pop();
+  }
+}
+
 app.use((req, res, next) => {
   const suppliedId = req.get("X-Request-Id");
   req.requestId = suppliedId && suppliedId.length <= 128 ? suppliedId : randomUUID();
@@ -314,8 +467,8 @@ app.post("/api/v1/auth/register", asyncRoute(async (req, res) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
     throw new ApiError(422, "INVALID_EMAIL", "Enter a valid email address.");
   }
-  if (password.length < 12 || password.length > 128) {
-    throw new ApiError(422, "INVALID_PASSWORD", "Use a password between 12 and 128 characters.");
+  if (password.length < 6 || password.length > 128) {
+    throw new ApiError(422, "INVALID_PASSWORD", "Use a password between 6 and 128 characters.");
   }
   if (process.env.ADMIN_EMAIL && email === process.env.ADMIN_EMAIL.trim().toLowerCase()) {
     throw new ApiError(409, "EMAIL_UNAVAILABLE", "This email address cannot be registered.");
@@ -427,8 +580,8 @@ app.post("/api/v1/auth/password-reset/confirm", asyncRoute(async (req, res) => {
     throw new ApiError(422, "INVALID_EMAIL", "Enter a valid email address.");
   }
   if (!/^\d{6}$/.test(otp)) throw new ApiError(422, "INVALID_RESET_CODE", INVALID_PASSWORD_RESET_MESSAGE);
-  if (password.length < 12 || password.length > 128) {
-    throw new ApiError(422, "INVALID_PASSWORD", "Use a password between 12 and 128 characters.");
+  if (password.length < 6 || password.length > 128) {
+    throw new ApiError(422, "INVALID_PASSWORD", "Use a password between 6 and 128 characters.");
   }
 
   const user = await findUserByEmail(email);
@@ -466,9 +619,52 @@ app.post("/api/v1/auth/password-reset/confirm", asyncRoute(async (req, res) => {
   res.json({ data: { message: "Password updated. You can now sign in." } });
 }));
 
+app.get("/api/v1/content", asyncRoute(async (req, res) => {
+  const page = typeof req.query.page === "string" ? req.query.page : "";
+  if (!contentPages.includes(page)) throw new ApiError(422, "INVALID_CONTENT_PAGE", "Choose a valid website page.");
+  res.json({ data: await getSiteContent(page) });
+}));
+
+app.post("/api/v1/contact", asyncRoute(async (req, res) => {
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const subject = typeof req.body?.subject === "string" ? req.body.subject.trim() : "";
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  if (name.length < 2 || name.length > 80) throw new ApiError(422, "INVALID_SUBMISSION", "Enter a name between 2 and 80 characters.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new ApiError(422, "INVALID_SUBMISSION", "Enter a valid email address.");
+  if (subject.length < 2 || subject.length > 120) throw new ApiError(422, "INVALID_SUBMISSION", "Enter a subject between 2 and 120 characters.");
+  if (message.length < 10 || message.length > 2000) throw new ApiError(422, "INVALID_SUBMISSION", "Messages must be between 10 and 2,000 characters.");
+  await storeSubmission({ id: randomUUID(), type: "contact", name, email, subject, message, resumeUrl: "", createdAt: new Date() });
+  res.status(201).json({ data: { message: "Thanks for getting in touch. Your enquiry has been received." } });
+}));
+
+app.post("/api/v1/careers/apply", asyncRoute(async (req, res) => {
+  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const subject = typeof req.body?.position === "string" ? req.body.position.trim() : "";
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  const resumeUrl = typeof req.body?.resumeUrl === "string" ? req.body.resumeUrl.trim() : "";
+  if (name.length < 2 || name.length > 80) throw new ApiError(422, "INVALID_SUBMISSION", "Enter a name between 2 and 80 characters.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new ApiError(422, "INVALID_SUBMISSION", "Enter a valid email address.");
+  if (subject.length < 2 || subject.length > 120) throw new ApiError(422, "INVALID_SUBMISSION", "Enter an area of interest between 2 and 120 characters.");
+  if (message.length < 10 || message.length > 2000) throw new ApiError(422, "INVALID_SUBMISSION", "Your note must be between 10 and 2,000 characters.");
+  if (resumeUrl.length > 500 || (resumeUrl && !validHttpsUrl(resumeUrl))) {
+    throw new ApiError(422, "INVALID_SUBMISSION", "Portfolio links must use HTTPS.");
+  }
+  await storeSubmission({ id: randomUUID(), type: "application", name, email, subject, message, resumeUrl, createdAt: new Date() });
+  res.status(201).json({ data: { message: "Thanks for your interest. Your application has been received." } });
+}));
+
 app.use("/api/v1", (req, res, next) => {
   const token = authTokenFromRequest(req);
   const claims = token ? verifyAuthToken(token) : null;
+  const publicCatalogRead = req.method === "GET" &&
+    (req.path === "/products" || req.path.startsWith("/products/"));
+  if (publicCatalogRead) {
+    if (claims) req.auth = claims;
+    next();
+    return;
+  }
   if (!claims) {
     res.status(401).json({ error: { code: "AUTHENTICATION_REQUIRED", message: "Sign in to continue.", requestId: req.requestId } });
     return;
@@ -506,14 +702,14 @@ app.post("/api/v1/activity", asyncRoute(async (req, res) => {
 
 app.get("/api/v1/products", asyncRoute(async (req, res) => {
   const type = String(req.query.type || "");
-  await recordActivity(req.auth.sub, "catalog.viewed", type);
-  res.json({ data: await getProducts(type) });
+  if (req.auth) await recordActivity(req.auth.sub, "catalog.viewed", type);
+  res.json({ data: (await getProducts(type)).filter((product) => product.status === "PUBLISHED") });
 }));
 
 app.get("/api/v1/products/:slug", asyncRoute(async (req, res) => {
   const product = await getProductBySlug(req.params.slug);
-  if (!product) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
-  await recordActivity(req.auth.sub, "product.viewed", product.name);
+  if (!product || product.status !== "PUBLISHED") throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+  if (req.auth) await recordActivity(req.auth.sub, "product.viewed", product.name);
   res.json({ data: product });
 }));
 
@@ -582,6 +778,103 @@ app.get("/api/v1/admin/activity", asyncRoute(async (_req, res) => {
 
 app.get("/api/v1/admin/products", asyncRoute(async (_req, res) => {
   res.json({ data: await getProducts() });
+}));
+
+app.post("/api/v1/admin/products", asyncRoute(async (req, res) => {
+  const product = validateProductEntry(req.body);
+  const catalog = await getProducts();
+  if (catalog.some((item) => item.id === product.id || item.slug === product.slug)) {
+    throw new ApiError(409, "PRODUCT_EXISTS", "A product with that ID or slug already exists.");
+  }
+  const saved = await (await requireStorage() ? Product.create(product) : Promise.resolve(product));
+  if (!(await requireStorage())) products.push(saved);
+  res.status(201).json({ data: plain(saved) });
+}));
+
+app.patch("/api/v1/admin/products/:id", asyncRoute(async (req, res) => {
+  const existing = await getProductById(req.params.id);
+  if (!existing) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+  const product = validateProductEntry({ ...existing, ...req.body }, existing.id);
+  const catalog = await getProducts();
+  if (catalog.some((item) => item.id !== product.id && item.slug === product.slug)) {
+    throw new ApiError(409, "PRODUCT_EXISTS", "A product with that slug already exists.");
+  }
+  let saved;
+  if (await requireStorage()) {
+    saved = plain(await Product.findOneAndUpdate(
+      { id: product.id },
+      { $set: product },
+      { new: true, runValidators: true }
+    ).lean());
+  } else {
+    const index = products.findIndex((item) => item.id === product.id);
+    products[index] = product;
+    saved = product;
+  }
+  res.json({ data: saved });
+}));
+
+app.delete("/api/v1/admin/products/:id", asyncRoute(async (req, res) => {
+  if (await requireStorage()) {
+    const result = await Product.deleteOne({ id: req.params.id });
+    if (!result.deletedCount) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+  } else {
+    const index = products.findIndex((item) => item.id === req.params.id);
+    if (index < 0) throw new ApiError(404, "PRODUCT_NOT_FOUND", "Product not found.");
+    products.splice(index, 1);
+  }
+  res.json({ data: { deleted: true } });
+}));
+
+app.get("/api/v1/admin/content", asyncRoute(async (req, res) => {
+  const page = typeof req.query.page === "string" ? req.query.page : "";
+  if (page && !contentPages.includes(page)) throw new ApiError(422, "INVALID_CONTENT_PAGE", "Choose a valid website page.");
+  res.json({ data: page ? await getSiteContent(page, true) : await getAllSiteContent() });
+}));
+
+app.post("/api/v1/admin/content", asyncRoute(async (req, res) => {
+  const content = validateContentEntry(req.body);
+  if ((await getAllSiteContent()).some((item) => item.slug === content.slug)) {
+    throw new ApiError(409, "CONTENT_SLUG_IN_USE", "That content slug is already in use.");
+  }
+  const now = new Date();
+  const saved = await saveSiteContent({ id: randomUUID(), ...content, createdAt: now, updatedAt: now });
+  res.status(201).json({ data: saved });
+}));
+
+app.patch("/api/v1/admin/content/:id", asyncRoute(async (req, res) => {
+  const existing = await getSiteContentById(req.params.id);
+  if (!existing) throw new ApiError(404, "CONTENT_NOT_FOUND", "Content entry not found.");
+  const content = validateContentEntry({ ...existing, ...req.body });
+  if ((await getAllSiteContent()).some((item) => item.id !== existing.id && item.slug === content.slug)) {
+    throw new ApiError(409, "CONTENT_SLUG_IN_USE", "That content slug is already in use.");
+  }
+  const saved = await saveSiteContent({ ...existing, ...content, updatedAt: new Date() });
+  res.json({ data: saved });
+}));
+
+app.delete("/api/v1/admin/content/:id", asyncRoute(async (req, res) => {
+  if (!(await removeSiteContent(req.params.id))) throw new ApiError(404, "CONTENT_NOT_FOUND", "Content entry not found.");
+  res.json({ data: { deleted: true } });
+}));
+
+app.get("/api/v1/admin/submissions", asyncRoute(async (_req, res) => {
+  const submissions = await (await requireStorage()
+    ? SiteSubmission.find().sort({ createdAt: -1 }).limit(200).lean()
+    : [...memorySiteSubmissions]);
+  res.json({ data: submissions.map(plain) });
+}));
+
+app.delete("/api/v1/admin/submissions/:id", asyncRoute(async (req, res) => {
+  if (await requireStorage()) {
+    const result = await SiteSubmission.deleteOne({ id: req.params.id });
+    if (!result.deletedCount) throw new ApiError(404, "SUBMISSION_NOT_FOUND", "Submission not found.");
+  } else {
+    const index = memorySiteSubmissions.findIndex((item) => item.id === req.params.id);
+    if (index < 0) throw new ApiError(404, "SUBMISSION_NOT_FOUND", "Submission not found.");
+    memorySiteSubmissions.splice(index, 1);
+  }
+  res.json({ data: { deleted: true } });
 }));
 
 app.get("/api/v1/admin/orders", asyncRoute(async (_req, res) => {
@@ -742,6 +1035,13 @@ async function seedCatalog() {
       upsert: true
     }
   })));
+  if (await SiteContent.countDocuments() === 0) {
+    await SiteContent.insertMany(defaultSiteContent.map((entry) => ({
+      ...entry,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    })));
+  }
 }
 
 export async function start() {
@@ -755,8 +1055,8 @@ export async function start() {
     throw new Error("AUTH_SECRET must contain at least 32 characters in production.");
   }
   if (process.env.NODE_ENV === "production" &&
-      (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 12)) {
-    throw new Error("Configure ADMIN_EMAIL and an ADMIN_PASSWORD of at least 12 characters in production.");
+      (!process.env.ADMIN_EMAIL || !process.env.ADMIN_PASSWORD || process.env.ADMIN_PASSWORD.length < 6)) {
+    throw new Error("Configure ADMIN_EMAIL and an ADMIN_PASSWORD of at least 6 characters in production.");
   }
   if (process.env.MONGODB_URI) await requireStorage();
   const port = Number(process.env.PORT || 4000);

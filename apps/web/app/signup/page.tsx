@@ -35,9 +35,9 @@ export default async function SignUpPage({ searchParams }: SignUpPageProps) {
               <input autoComplete="email" name="email" type="email" placeholder="you@gmail.com" required maxLength={254} />
             </label>
             <label>Create a password
-              <input autoComplete="new-password" name="password" type="password" placeholder="At least 12 characters" required minLength={12} maxLength={128} />
+              <input autoComplete="new-password" name="password" type="password" placeholder="At least 6 characters" required minLength={6} maxLength={128} />
             </label>
-            <p className="auth-helper">Use at least 12 characters for a stronger password.</p>
+            <p className="auth-helper">Use at least 6 characters. Longer passwords are safer.</p>
             <button className="button primary auth-submit" type="submit">Create account <span aria-hidden="true">→</span></button>
           </form>
           <p className="auth-signup">Already have an account? <Link href={`/signin?next=${nextPath}`}>Sign in</Link></p>

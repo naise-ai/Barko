@@ -85,6 +85,215 @@ test("health and product catalog are available", async () => {
   });
 });
 
+test("published website content is public while CMS changes require admin access", async () => {
+  await withServer(async (baseUrl) => {
+    const publicResponse = await fetch(`${baseUrl}/api/v1/content?page=about`);
+    assert.equal(publicResponse.status, 200);
+    const publicContent = (await publicResponse.json()).data;
+    assert.ok(publicContent.some((item) => item.slug === "our-purpose"));
+
+    const invalidPageResponse = await fetch(`${baseUrl}/api/v1/content?page=not-a-page`);
+    assert.equal(invalidPageResponse.status, 422);
+
+    const customerToken = await createCustomer(baseUrl);
+    const deniedResponse = await fetch(`${baseUrl}/api/v1/admin/content`, {
+      headers: { Authorization: `Bearer ${customerToken}` }
+    });
+    assert.equal(deniedResponse.status, 403);
+
+    const adminToken = await createAdminToken(baseUrl);
+    const adminHeaders = { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` };
+    const createdResponse = await fetch(`${baseUrl}/api/v1/admin/content`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        page: "about",
+        slug: `cms-test-${randomUUID()}`,
+        title: "Test CMS entry",
+        summary: "A test description.",
+        body: "A test body that can be published when approved.",
+        imageUrl: "javascript:alert(1)",
+        status: "draft"
+      })
+    });
+    assert.equal(createdResponse.status, 422);
+
+    const slug = `cms-test-${randomUUID()}`;
+    const validCreateResponse = await fetch(`${baseUrl}/api/v1/admin/content`, {
+      method: "POST",
+      headers: adminHeaders,
+      body: JSON.stringify({
+        page: "about",
+        slug,
+        title: "Test CMS entry",
+        summary: "A test description.",
+        body: "A test body that can be published when approved.",
+        imageUrl: "",
+        status: "draft"
+      })
+    });
+    assert.equal(validCreateResponse.status, 201);
+    const entry = (await validCreateResponse.json()).data;
+
+    const draftResponse = await fetch(`${baseUrl}/api/v1/content?page=about`);
+    assert.ok(!(await draftResponse.json()).data.some((item) => item.id === entry.id));
+
+    const publishResponse = await fetch(`${baseUrl}/api/v1/admin/content/${entry.id}`, {
+      method: "PATCH",
+      headers: adminHeaders,
+      body: JSON.stringify({ status: "published", summary: "Updated from the admin CMS." })
+    });
+    assert.equal(publishResponse.status, 200);
+    const publishedResponse = await fetch(`${baseUrl}/api/v1/content?page=about`);
+    assert.ok((await publishedResponse.json()).data.some((item) => item.id === entry.id && item.summary === "Updated from the admin CMS."));
+
+    const deleteResponse = await fetch(`${baseUrl}/api/v1/admin/content/${entry.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(deleteResponse.status, 200);
+  });
+});
+
+test("contact and career forms validate and become visible to admins", async () => {
+  await withServer(async (baseUrl) => {
+    const invalidContact = await fetch(`${baseUrl}/api/v1/contact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "A", email: "bad", subject: "", message: "" })
+    });
+    assert.equal(invalidContact.status, 422);
+
+    const contactResponse = await fetch(`${baseUrl}/api/v1/contact`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Barko Visitor",
+        email: "visitor@example.test",
+        subject: "A question",
+        message: "I would like to know more about the concept."
+      })
+    });
+    assert.equal(contactResponse.status, 201);
+
+    const applicationResponse = await fetch(`${baseUrl}/api/v1/careers/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Job Seeker",
+        email: "job@example.test",
+        position: "Community",
+        resumeUrl: "https://example.test/portfolio",
+        message: "I am interested in future opportunities with Barko."
+      })
+    });
+    assert.equal(applicationResponse.status, 201);
+
+    const adminToken = await createAdminToken(baseUrl);
+    const submissionsResponse = await fetch(`${baseUrl}/api/v1/admin/submissions`, {
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(submissionsResponse.status, 200);
+    const submissions = (await submissionsResponse.json()).data;
+    assert.ok(submissions.some((item) => item.type === "contact" && item.email === "visitor@example.test"));
+    assert.ok(submissions.some((item) => item.type === "application" && item.resumeUrl === "https://example.test/portfolio"));
+
+    const contact = submissions.find((item) => item.email === "visitor@example.test");
+    const deleteResponse = await fetch(`${baseUrl}/api/v1/admin/submissions/${contact.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(deleteResponse.status, 200);
+  });
+});
+
+test("only admins can create, edit and delete catalog products", async () => {
+  await withServer(async (baseUrl) => {
+    const customerToken = await createCustomer(baseUrl);
+    const denied = await fetch(`${baseUrl}/api/v1/admin/products`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
+      body: JSON.stringify({})
+    });
+    assert.equal(denied.status, 403);
+
+    const adminToken = await createAdminToken(baseUrl);
+    const headers = { "Content-Type": "application/json", Authorization: `Bearer ${adminToken}` };
+    const slug = `cms-product-${randomUUID()}`;
+    const createResponse = await fetch(`${baseUrl}/api/v1/admin/products`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        slug,
+        name: "Managed demo product",
+        species: "DOG",
+        productType: "DENTAL_CHEW",
+        status: "DRAFT",
+        shortDescription: "A test product controlled by the admin CMS.",
+        pricePaise: 12345,
+        packSize: "5 pieces",
+        image: "/products/chew.svg",
+        approved: false,
+        disclaimer: "Synthetic test concept"
+      })
+    });
+    assert.equal(createResponse.status, 201);
+    const product = (await createResponse.json()).data;
+    const draftCatalog = await fetch(`${baseUrl}/api/v1/products`);
+    assert.ok(!(await draftCatalog.json()).data.some((item) => item.id === product.id));
+
+    const updateResponse = await fetch(`${baseUrl}/api/v1/admin/products/${product.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ pricePaise: 20000, status: "PUBLISHED" })
+    });
+    assert.equal(updateResponse.status, 200);
+    assert.equal((await updateResponse.json()).data.pricePaise, 20000);
+    const publishedCatalog = await fetch(`${baseUrl}/api/v1/products`);
+    assert.ok((await publishedCatalog.json()).data.some((item) => item.id === product.id && item.pricePaise === 20000));
+
+    const invalidUpdate = await fetch(`${baseUrl}/api/v1/admin/products/${product.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ image: "javascript:alert(1)" })
+    });
+    assert.equal(invalidUpdate.status, 422);
+
+    const deleteResponse = await fetch(`${baseUrl}/api/v1/admin/products/${product.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${adminToken}` }
+    });
+    assert.equal(deleteResponse.status, 200);
+  });
+});
+
+test("registration accepts six-character passwords and rejects shorter ones", async () => {
+  await withServer(async (baseUrl) => {
+    const shortResponse = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Test Customer",
+        email: `short-${randomUUID()}@example.test`,
+        password: "abcde"
+      })
+    });
+    assert.equal(shortResponse.status, 422);
+    assert.equal((await shortResponse.json()).error.code, "INVALID_PASSWORD");
+
+    const validResponse = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Test Customer",
+        email: `six-${randomUUID()}@example.test`,
+        password: "abc123"
+      })
+    });
+    assert.equal(validResponse.status, 201);
+  });
+});
+
 test("cart persists per customer and creates an explicitly non-payable demo order", async () => {
   await withServer(async (baseUrl) => {
     const token = await createCustomer(baseUrl);
@@ -191,10 +400,11 @@ test("admin overview and catalog endpoints expose demo data", async () => {
   });
 });
 
-test("requires authentication and records customer actions", async () => {
+test("keeps product catalog reads public and requires authentication for customer actions", async () => {
   await withServer(async (baseUrl) => {
-    const denied = await fetch(`${baseUrl}/api/v1/products`);
-    assert.equal(denied.status, 401);
+    const publicCatalog = await fetch(`${baseUrl}/api/v1/products`);
+    assert.equal(publicCatalog.status, 200);
+    assert.ok((await publicCatalog.json()).data.length > 0);
 
     const token = await createCustomer(baseUrl);
     const viewed = await fetch(`${baseUrl}/api/v1/activity`, {
@@ -254,10 +464,22 @@ test("password reset replaces the password and consumes the code once", async ()
       body: JSON.stringify({ email: customer.email })
     });
 
+    const tooShortResponse = await fetch(`${baseUrl}/api/v1/auth/password-reset/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: customer.email,
+        otp: sentEmails[0].otp,
+        password: "abcde"
+      })
+    });
+    assert.equal(tooShortResponse.status, 422);
+    assert.equal((await tooShortResponse.json()).error.code, "INVALID_PASSWORD");
+
     const resetBody = JSON.stringify({
       email: customer.email,
       otp: sentEmails[0].otp,
-      password: "new-correct-horse-password"
+      password: "new123"
     });
     const resetResponse = await fetch(`${baseUrl}/api/v1/auth/password-reset/confirm`, {
       method: "POST",
@@ -277,7 +499,7 @@ test("password reset replaces the password and consumes the code once", async ()
     const newPasswordResponse = await fetch(`${baseUrl}/api/v1/auth/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email: customer.email, password: "new-correct-horse-password" })
+      body: JSON.stringify({ email: customer.email, password: "new123" })
     });
     assert.equal(newPasswordResponse.status, 200);
 

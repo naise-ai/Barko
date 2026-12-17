@@ -8,6 +8,7 @@ type ApiProduct = {
   shortDescription: string;
   pricePaise: number;
   packSize: string;
+  image?: string;
   approved: boolean;
   disclaimer: string;
 };
@@ -39,6 +40,18 @@ export type DemoOrder = {
   status: "DEMO_CREATED";
   totalPaise: number;
   nextAction: string;
+};
+
+export type SiteContentEntry = {
+  id: string;
+  page: string;
+  pageHeading: string;
+  slug: string;
+  title: string;
+  summary: string;
+  body: string;
+  imageUrl: string;
+  status: "draft" | "published";
 };
 
 function sessionId() {
@@ -78,7 +91,8 @@ function toProduct(product: ApiProduct): Product {
     price: product.pricePaise / 100,
     description: product.shortDescription,
     note: product.disclaimer,
-    accent: isChew ? "#f4a57d" : "#83bcb1"
+    accent: isChew ? "#f4a57d" : "#83bcb1",
+    image: product.image
   };
 }
 
@@ -90,6 +104,10 @@ export async function getProducts(): Promise<Product[]> {
 export async function getProduct(slug: string): Promise<Product> {
   const product = await request<ApiProduct>(`/api/v1/products/${encodeURIComponent(slug)}`);
   return toProduct(product);
+}
+
+export function getSiteContent(page: string): Promise<SiteContentEntry[]> {
+  return request<SiteContentEntry[]>(`/api/v1/content?page=${encodeURIComponent(page)}`);
 }
 
 export function getCart(): Promise<Cart> {

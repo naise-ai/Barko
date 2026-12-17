@@ -15,6 +15,12 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  const publicPages = new Set([
+    "/", "/about", "/services", "/blog", "/careers", "/partners", "/testimonials",
+    "/faqs", "/support", "/contact", "/guide", "/shop"
+  ]);
+  if (publicPages.has(path) || path.startsWith("/products/")) return NextResponse.next();
+
   const claims = verifyAuthToken(request.cookies.get("barko-auth")?.value);
   if (!claims) {
     const signIn = new URL("/signin", request.url);

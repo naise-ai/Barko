@@ -146,8 +146,8 @@ export default function PasswordResetForm({ next }: PasswordResetFormProps) {
                 value={otp}
               />
             </label>
-            <PasswordInput autoComplete="new-password" label="New password" maxLength={128} minLength={12} name="newPassword" required />
-            <PasswordInput autoComplete="new-password" label="Confirm new password" maxLength={128} minLength={12} name="confirmPassword" required />
+            <PasswordInput autoComplete="new-password" label="New password" maxLength={128} minLength={6} name="newPassword" required />
+            <PasswordInput autoComplete="new-password" label="Confirm new password" maxLength={128} minLength={6} name="confirmPassword" required />
             <p className="auth-helper">The code expires in one minute. You can request another in {resendCountdown} seconds.</p>
             <button className="button primary auth-submit" disabled={busy} type="submit">
               {busy ? "Updating password…" : "Reset password"}

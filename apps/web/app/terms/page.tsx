@@ -1,2 +1,7 @@
-import PolicyPage from "../../components/PolicyPage";
-export default function Page() { return <PolicyPage title="Terms" items={[["Concept status","Barko is a product concept and implementation demonstration.","Synthetic products and prices must not be treated as active commercial offers."],["Product information","A final launch requires approved formulation, label, legal, veterinary and operations sign-offs.","No dental outcome or safety claim is approved in this demo."]]}/>; }
+import SiteContentList from "../../components/SiteContentList";
+
+export const dynamic = "force-dynamic";
+
+export default function Page() {
+  return <SiteContentList page="terms" title="Terms of service" eyebrow="LEGAL" />;
+}

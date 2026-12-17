@@ -75,9 +75,35 @@ const activitySchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now, index: true }
 }, { versionKey: false });
 
+const siteContentSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  page: { type: String, required: true, index: true },
+  pageHeading: { type: String, default: "" },
+  slug: { type: String, required: true, unique: true },
+  title: { type: String, required: true },
+  summary: { type: String, required: true },
+  body: { type: String, required: true },
+  imageUrl: { type: String, default: "" },
+  status: { type: String, enum: ["draft", "published"], required: true, default: "draft" },
+  updatedAt: { type: Date, default: Date.now }
+}, { timestamps: true, versionKey: false });
+
+const siteSubmissionSchema = new mongoose.Schema({
+  id: { type: String, required: true, unique: true },
+  type: { type: String, enum: ["contact", "application"], required: true, index: true },
+  name: { type: String, required: true },
+  email: { type: String, required: true, lowercase: true },
+  subject: { type: String, default: "" },
+  message: { type: String, required: true },
+  resumeUrl: { type: String, default: "" },
+  createdAt: { type: Date, default: Date.now, index: true }
+}, { versionKey: false });
+
 export const Product = mongoose.models.Product || mongoose.model("Product", productSchema);
 export const Cart = mongoose.models.Cart || mongoose.model("Cart", cartSchema);
 export const Order = mongoose.models.Order || mongoose.model("Order", orderSchema);
 export const User = mongoose.models.User || mongoose.model("User", userSchema);
 export const PasswordReset = mongoose.models.PasswordReset || mongoose.model("PasswordReset", passwordResetSchema);
 export const Activity = mongoose.models.Activity || mongoose.model("Activity", activitySchema);
+export const SiteContent = mongoose.models.SiteContent || mongoose.model("SiteContent", siteContentSchema);
+export const SiteSubmission = mongoose.models.SiteSubmission || mongoose.model("SiteSubmission", siteSubmissionSchema);

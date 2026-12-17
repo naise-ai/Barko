@@ -36,7 +36,7 @@ export default function ShopPage() {
         {products.map((product) => (
           <Link className="shop-card" href={`/products/${product.slug}`} key={product.slug}>
             <div className="product-art tall" style={{ background: product.accent }}>
-              {product.type === "DENTAL_CHEW" ? <div className="pack chew-pack"><span>DAILY</span><b>DENTAL<br />CHEW</b><i /></div> : <div className="pack bottle"><span>DAILY</span><b>WATER<br />CARE</b><i /></div>}
+              {product.image ? <img className="product-custom-image" src={product.image} alt={product.name} loading="lazy" /> : product.type === "DENTAL_CHEW" ? <div className="pack chew-pack"><span>DAILY</span><b>DENTAL<br />CHEW</b><i /></div> : <div className="pack bottle"><span>DAILY</span><b>WATER<br />CARE</b><i /></div>}
             </div>
             <p className="card-type">{product.type === "DENTAL_CHEW" ? "Chew format" : "Water format"}</p>
             <h2>{product.name}</h2>

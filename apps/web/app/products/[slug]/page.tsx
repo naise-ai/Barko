@@ -38,7 +38,7 @@ export default function ProductPage() {
     <main className="pdp">
       <div className="pdp-gallery">
         <div className="pdp-art" style={{ background: product.accent }}>
-          {product.type === "DENTAL_CHEW" ? <div className="pack chew-pack large"><span>DAILY</span><b>DENTAL<br />CHEW</b><i /></div> : <div className="pack bottle large"><span>DAILY</span><b>WATER<br />CARE</b><i /></div>}
+          {product.image ? <img className="product-custom-image" src={product.image} alt={product.name} /> : product.type === "DENTAL_CHEW" ? <div className="pack chew-pack large"><span>DAILY</span><b>DENTAL<br />CHEW</b><i /></div> : <div className="pack bottle large"><span>DAILY</span><b>WATER<br />CARE</b><i /></div>}
         </div>
       </div>
       <div className="pdp-info">
